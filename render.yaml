@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: linguaread
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: STORAGE_DIR
+        value: /data
+      - key: SEED_DEMO
+        value: "1"
+    disk:
+      name: linguaread-data
+      mountPath: /data
+      sizeGB: 5
