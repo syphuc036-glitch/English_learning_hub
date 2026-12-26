@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LinguaRead</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Minimal Auth View -->
+  <section id="auth-view" class="auth-view hidden">
+    <div class="auth-card">
+      <div class="auth-brand">LinguaRead</div>
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="tab-login" class="auth-tab active" role="tab" aria-selected="true">Đăng nhập</button>
+        <button type="button" id="tab-register" class="auth-tab" role="tab" aria-selected="false">Đăng ký</button>
+      </div>
+
+      <form id="login-form" class="form-stack">
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input type="email" id="login-email" placeholder="email@example.com" required autocomplete="email">
+        </div>
+        <div class="field">
+          <label for="login-password">Mật khẩu</label>
+          <input type="password" id="login-password" placeholder="••••••" required autocomplete="current-password">
+        </div>
+        <p id="login-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">Đăng nhập</button>
+        <div class="demo-row">
+          <button type="button" id="demo-teacher-btn" class="btn btn-secondary btn-sm">Thử Giáo viên</button>
+          <button type="button" id="demo-student-btn" class="btn btn-secondary btn-sm">Thử Học sinh</button>
+        </div>
+      </form>
+
+      <form id="register-form" class="form-stack hidden">
+        <div class="field">
+          <label for="reg-name">Họ và tên</label>
+          <input type="text" id="reg-name" placeholder="Nguyễn Văn A" required minlength="2">
+        </div>
+        <div class="field">
+          <label for="reg-email">Email</label>
+          <input type="email" id="reg-email" placeholder="email@example.com" required autocomplete="email">
+        </div>
+        <div class="field">
+          <label for="reg-password">Mật khẩu</label>
+          <input type="password" id="reg-password" placeholder="Tối thiểu 6 ký tự" required minlength="6" autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label for="reg-role">Vai trò</label>
+          <select id="reg-role">
+            <option value="student">Học sinh</option>
+            <option value="teacher">Giáo viên</option>
+          </select>
+        </div>
+        <div id="invite-code-field" class="field hidden">
+          <label for="reg-invite-code">Mã mời giáo viên</label>
+          <input type="text" id="reg-invite-code" placeholder="Nhập mã mời" autocomplete="off">
+        </div>
+        <p id="register-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">Tạo tài khoản</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Main App -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="header">
+      <div class="header-inner">
+        <button type="button" id="brand-home-btn" class="brand">LinguaRead</button>
+        <div class="header-right">
+          <button type="button" id="open-upload-btn" class="btn btn-primary btn-sm hidden">+ Thêm bài</button>
+          <span id="user-name-label" class="user-name"></span>
+          <button type="button" id="logout-btn" class="btn btn-ghost btn-sm">Đăng xuất</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Library View -->
+      <section id="library-view">
+        <div class="toolbar">
+          <input type="search" id="search-input" placeholder="Tìm bài học...">
+          <select id="level-filter" aria-label="Trình độ">
+            <option value="all">Tất cả trình độ</option>
+            <option value="A1-A2">A1-A2</option>
+            <option value="B1-B2">B1-B2</option>
+            <option value="C1">C1</option>
+          </select>
+        </div>
+
+        <div id="lessons-list" class="lesson-list"></div>
+        <div id="lessons-empty" class="empty-box hidden">
+          Chưa có bài học nào.
+        </div>
+      </section>
+
+      <!-- Study Room View -->
+      <section id="study-view" class="hidden">
+        <div class="study-bar">
+          <button type="button" id="back-to-library-btn" class="btn btn-ghost btn-sm">&larr; Danh sách</button>
+          <h1 id="study-title" class="study-title"></h1>
+          <div class="study-bar-actions">
+            <button type="button" id="study-edit-btn" class="btn btn-secondary btn-sm hidden">Sửa</button>
+            <button type="button" id="toggle-complete-btn" class="btn btn-secondary btn-sm">Đánh dấu đã học</button>
+          </div>
+        </div>
+
+        <div id="study-grid" class="study-grid">
+          <!-- Left: Lecture -->
+          <div id="lecture-pane" class="panel hidden">
+            <div class="panel-head">
+              <span class="panel-title">Bài giảng</span>
+              <div class="panel-actions">
+                <div id="lecture-mode-toggle" class="seg hidden">
+                  <button type="button" id="lecture-mode-pdf" class="seg-btn active">PDF</button>
+                  <button type="button" id="lecture-mode-text" class="seg-btn">Văn bản</button>
+                </div>
+                <a id="lecture-download-link" class="link-btn hidden" href="#" download>Tải về</a>
+              </div>
+            </div>
+
+            <div class="panel-body">
+              <div id="lecture-video-wrap" class="hidden">
+                <video id="lecture-video" class="media-video" controls playsinline preload="metadata"></video>
+                <div class="inline-speeds">
+                  <span>Tốc độ:</span>
+                  <button type="button" class="pill" data-lec-speed="0.75">0.75x</button>
+                  <button type="button" class="pill active" data-lec-speed="1">1x</button>
+                  <button type="button" class="pill" data-lec-speed="1.25">1.25x</button>
+                  <button type="button" class="pill" data-lec-speed="1.5">1.5x</button>
+                </div>
+              </div>
+              <div id="lecture-pdf-wrap" class="pdf-wrap hidden">
+                <iframe id="lecture-pdf-frame" title="Bài giảng PDF"></iframe>
+              </div>
+              <div id="lecture-text-wrap" class="doc-text hidden"></div>
+            </div>
+          </div>
+
+          <!-- Right: Reading Guide & Media Trainer -->
+          <div id="guide-pane" class="guide-stack hidden">
+            <div id="media-card" class="panel hidden">
+              <div class="panel-head">
+                <span class="panel-title">Hướng dẫn đọc</span>
+                <a id="media-download-link" class="link-btn" href="#" download>Tải về</a>
+              </div>
+
+              <div class="panel-body">
+                <video id="guide-video" class="media-video hidden" playsinline preload="metadata"></video>
+                <audio id="audio-element" preload="metadata"></audio>
+
+                <div id="progress-track" class="progress-track" role="slider" aria-label="Tiến trình" tabindex="0">
+                  <div id="ab-region" class="ab-region hidden"></div>
+                  <div id="progress-fill" class="progress-fill"></div>
+                  <div id="progress-thumb" class="progress-thumb"></div>
+                </div>
+                <div class="time-row">
+                  <span id="time-current">00:00</span>
+                  <span id="loop-status" class="loop-status hidden"></span>
+                  <span id="time-duration">00:00</span>
+                </div>
+
+                <div class="control-row">
+                  <button type="button" id="rewind-btn" class="btn btn-secondary btn-sm">-5s</button>
+                  <button type="button" id="play-pause-btn" class="btn btn-primary btn-sm btn-play">Phát</button>
+                  <button type="button" id="forward-btn" class="btn btn-secondary btn-sm">+5s</button>
+                </div>
+
+                <div class="control-row compact">
+                  <span class="row-label">Tốc độ</span>
+                  <div id="speed-pills" class="pill-group">
+                    <button type="button" class="pill" data-speed="0.75">0.75x</button>
+                    <button type="button" class="pill active" data-speed="1">1x</button>
+                    <button type="button" class="pill" data-speed="1.25">1.25x</button>
+                    <button type="button" class="pill" data-speed="1.5">1.5x</button>
+                  </div>
+                </div>
+
+                <div class="control-row compact">
+                  <span class="row-label">Lặp A–B</span>
+                  <div class="pill-group">
+                    <button type="button" id="set-a-btn" class="pill">Đặt A</button>
+                    <button type="button" id="set-b-btn" class="pill">Đặt B</button>
+                    <button type="button" id="toggle-ab-btn" class="pill">Lặp A-B</button>
+                    <button type="button" id="clear-ab-btn" class="pill">Xóa</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="guide-extra-card" class="panel hidden">
+              <div class="panel-head">
+                <span class="panel-title">Tài liệu &amp; ghi chú</span>
+                <div class="panel-actions">
+                  <div id="guide-mode-toggle" class="seg hidden">
+                    <button type="button" id="guide-mode-pdf" class="seg-btn active">PDF</button>
+                    <button type="button" id="guide-mode-text" class="seg-btn">Văn bản</button>
+                  </div>
+                  <a id="guide-download-link" class="link-btn hidden" href="#" download>Tải về</a>
+                </div>
+              </div>
+
+              <div class="panel-body guide-extra-body">
+                <div id="reading-notes-text" class="notes-text hidden"></div>
+                <video id="guide-extra-video" class="media-video hidden" controls playsinline preload="metadata"></video>
+                <audio id="guide-extra-audio" class="media-audio hidden" controls preload="metadata"></audio>
+                <div id="guide-pdf-wrap" class="pdf-wrap pdf-sm hidden">
+                  <iframe id="guide-pdf-frame" title="Hướng dẫn đọc PDF"></iframe>
+                </div>
+                <div id="guide-text-wrap" class="doc-text doc-sm hidden"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Minimal Upload / Edit Modal -->
+  <div id="lesson-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="modal-title">Thêm bài học</h2>
+        <button type="button" id="modal-close-btn" class="btn-icon" aria-label="Đóng">&times;</button>
+      </div>
+
+      <form id="lesson-form" class="modal-body">
+        <div class="form-row">
+          <div class="field grow">
+            <label for="lesson-title-input">Tiêu đề <span class="req">*</span></label>
+            <input type="text" id="lesson-title-input" placeholder="Ví dụ: Unit 3 - Travel" required>
+          </div>
+          <div class="field level-field">
+            <label for="lesson-level-input">Trình độ</label>
+            <select id="lesson-level-input">
+              <option value="A1-A2">A1-A2</option>
+              <option value="B1-B2">B1-B2</option>
+              <option value="C1">C1</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="lecture-file-input">File bài giảng <span class="hint">(PDF, Word, TXT hoặc Video MP4/WebM/MOV)</span></label>
+          <input type="file" id="lecture-file-input" accept=".pdf,.docx,.txt,.md,.mp4,.webm,.mov,.m4v">
+          <span id="lecture-existing-info" class="existing-info hidden"></span>
+          <video id="lecture-upload-preview" class="preview-media hidden" controls playsinline></video>
+          <label id="remove-lecture-wrap" class="chk-danger hidden">
+            <input type="checkbox" id="remove-lecture-chk"> Gỡ file hiện tại
+          </label>
+        </div>
+
+        <div class="field">
+          <label for="audio-file-input">File hướng dẫn đọc <span class="hint">(MP3, WAV, M4A, OGG hoặc Video MP4/WebM/MOV)</span></label>
+          <input type="file" id="audio-file-input" accept=".mp3,.wav,.m4a,.ogg,.mp4,.webm,.mov,.m4v">
+          <span id="audio-existing-info" class="existing-info hidden"></span>
+          <audio id="audio-upload-preview" class="preview-audio hidden" controls></audio>
+          <video id="audio-video-upload-preview" class="preview-media hidden" controls playsinline></video>
+          <label id="remove-audio-wrap" class="chk-danger hidden">
+            <input type="checkbox" id="remove-audio-chk"> Gỡ file hiện tại
+          </label>
+        </div>
+
+        <details id="optional-details" class="details-box">
+          <summary>Tùy chọn thêm (mô tả, tài liệu đọc, ghi chú)</summary>
+          <div class="details-inner">
+            <div class="field">
+              <label for="lesson-topic-input">Chủ đề</label>
+              <input type="text" id="lesson-topic-input" placeholder="Giao tiếp" value="Giao tiếp">
+            </div>
+            <div class="field">
+              <label for="lesson-desc-input">Mô tả ngắn</label>
+              <textarea id="lesson-desc-input" rows="2" placeholder="Mục tiêu bài học..."></textarea>
+            </div>
+            <div class="field">
+              <label for="guide-file-input">Tài liệu hướng dẫn thêm <span class="hint">(PDF, Word, TXT, Audio hoặc Video)</span></label>
+              <input type="file" id="guide-file-input" accept=".pdf,.docx,.txt,.md,.mp3,.wav,.m4a,.ogg,.mp4,.webm,.mov,.m4v">
+              <span id="guide-existing-info" class="existing-info hidden"></span>
+              <label id="remove-guide-wrap" class="chk-danger hidden">
+                <input type="checkbox" id="remove-guide-chk"> Gỡ file hiện tại
+              </label>
+            </div>
+            <div class="field">
+              <label for="lesson-notes-input">Ghi chú hướng dẫn đọc</label>
+              <textarea id="lesson-notes-input" rows="3" placeholder="IPA, nối âm, mẹo luyện đọc..."></textarea>
+            </div>
+          </div>
+        </details>
+
+        <p id="lesson-form-error" class="form-error hidden"></p>
+
+        <div class="modal-foot">
+          <button type="button" id="modal-cancel-btn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="lesson-submit-btn" class="btn btn-primary">Lưu bài học</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
