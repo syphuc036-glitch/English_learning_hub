@@ -83,6 +83,42 @@ Khi gửi link cho học sinh truy cập công khai trên Internet, nên đặt 
 
 ---
 
+## Mở rộng dung lượng 10 GB miễn phí với Cloudflare R2
+
+Gói dùng thử của Railway chỉ cho **500 MB** ổ đĩa — đủ cho PDF/MP3 nhưng nhanh đầy nếu tải nhiều video `.mp4`. Khi kết nối **Cloudflare R2**, mọi video/audio/tài liệu tải lên mới sẽ được lưu thẳng vào **10 GB miễn phí** của Cloudflare (và miễn phí băng thông khi học sinh xem), vẫn giữ đầy đủ tính năng **chỉnh tốc độ + lặp đoạn A–B** cho video.
+
+### 1. Tạo kho (bucket) trên Cloudflare R2
+1. Đăng nhập https://dash.cloudflare.com → chọn mục **R2 Object Storage** ở thanh bên trái.
+2. Bấm **Create bucket** → đặt tên là **`linguaread`** → bấm **Create bucket**.
+
+### 2. Tạo khóa API kết nối
+1. Quay lại trang **R2 Object Storage** → bấm **Manage R2 API Tokens** → **Create API token**.
+2. Chọn:
+   - **Permissions:** `Object Read & Write`
+   - **Specify bucket(s):** chọn `Apply to specific buckets only` → chọn **`linguaread`**
+3. Bấm **Create API Token** → copy lại 3 thông tin (trang chỉ hiện 1 lần):
+   - **Access Key ID**
+   - **Secret Access Key**
+   - **Jurisdiction-specific endpoint for S3 clients** (dạng `https://<account_id>.r2.cloudflarestorage.com`)
+
+### 3. Thêm 4 biến môi trường trên Railway
+Vào **Railway** → dịch vụ `english-learning-hub` → tab **`Variables`** → thêm 4 biến sau:
+
+| Tên biến | Giá trị |
+| --- | --- |
+| `R2_ENDPOINT` | `https://<account_id>.r2.cloudflarestorage.com` |
+| `R2_BUCKET` | `linguaread` |
+| `R2_ACCESS_KEY_ID` | *(Access Key ID vừa copy)* |
+| `R2_SECRET_ACCESS_KEY` | *(Secret Access Key vừa copy)* |
+
+Bấm **Apply / Deploy** để Railway khởi động lại.
+
+### 4. Kiểm tra
+- Mở `https://<ten-mien-cua-ban>/api/health` → thấy `"storage": "r2"` là đã kết nối thành công!
+- Các bài cũ đã đăng vẫn đọc bình thường từ `/data`; các bài mới tải lên sẽ tự động lưu vào Cloudflare R2.
+
+---
+
 ## Kiểm tra sau khi deploy
 - Mở `https://<ten-mien-cua-ban>/api/health` → thấy `{"status": "ok"}`.
 - Đăng nhập tài khoản Giáo viên, thử tải lên 1 video `.mp4` hoặc file `.pdf` rồi mở bằng điện thoại qua 4G để kiểm tra phát và tua mượt.

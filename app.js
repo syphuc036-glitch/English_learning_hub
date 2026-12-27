@@ -4,6 +4,8 @@
   const state = {
     user: null,
     teacherInviteRequired: false,
+    storageMode: "local",
+    selectedLevel: "all",
     lessons: [],
     currentLesson: null,
     editingLesson: null,
@@ -40,6 +42,12 @@
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
 
+  function getInitials(name) {
+    const parts = (name || "U").trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
   async function apiFetch(url, options = {}) {
     const resp = await fetch(url, { credentials: "same-origin", ...options });
     let data = {};
@@ -64,7 +72,7 @@
     return "doc";
   }
 
-  function fileLabel(file) {
+  function fileTagText(file) {
     const mt = getMediaType(file);
     if (mt === "video") return "Video";
     if (mt === "audio") return "Audio";
@@ -79,8 +87,7 @@
     }
     ["audio-element", "guide-video", "lecture-video", "guide-extra-video", "guide-extra-audio"].forEach((id) => {
       const el = $(id);
-      if (!el) return;
-      el.pause();
+      if (el) el.pause();
     });
   }
 
@@ -107,6 +114,7 @@
     $("auth-view").classList.add("hidden");
     $("app-view").classList.remove("hidden");
     $("user-name-label").textContent = state.user.name;
+    $("user-avatar").textContent = getInitials(state.user.name);
     $("open-upload-btn").classList.toggle("hidden", state.user.role !== "teacher");
     showLibraryView();
   }
@@ -122,11 +130,18 @@
   function switchAuthTab(tab) {
     const isLogin = tab === "login";
     $("tab-login").classList.toggle("active", isLogin);
+    $("tab-login").setAttribute("aria-selected", String(isLogin));
     $("tab-register").classList.toggle("active", !isLogin);
+    $("tab-register").setAttribute("aria-selected", String(!isLogin));
     $("login-form").classList.toggle("hidden", !isLogin);
     $("register-form").classList.toggle("hidden", isLogin);
     $("login-error").classList.add("hidden");
     $("register-error").classList.add("hidden");
+  }
+
+  function syncInviteCodeField() {
+    const show = state.teacherInviteRequired && $("reg-role").value === "teacher";
+    $("invite-code-field").classList.toggle("hidden", !show);
   }
 
   async function loginWith(email, password) {
@@ -144,11 +159,6 @@
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     }
-  }
-
-  function syncInviteCodeField() {
-    const show = state.teacherInviteRequired && $("reg-role").value === "teacher";
-    $("invite-code-field").classList.toggle("hidden", !show);
   }
 
   async function handleRegister(e) {
@@ -187,100 +197,142 @@
     showAuthView();
   }
 
-  // --- Lesson Library ---
+  // --- Lesson Card Grid Library ---
 
   async function loadLessons() {
     const params = new URLSearchParams();
     const q = $("search-input").value.trim();
-    const level = $("level-filter").value;
     if (q) params.set("q", q);
-    if (level && level !== "all") params.set("level", level);
+    if (state.selectedLevel && state.selectedLevel !== "all") {
+      params.set("level", state.selectedLevel);
+    }
 
     try {
       const data = await apiFetch(`/api/lessons?${params.toString()}`);
       state.lessons = data.lessons || [];
-      renderLessonsList();
+      renderLessonsGrid();
     } catch (err) {
       if (err.status === 401) showAuthView();
       else showToast(err.message, "error");
     }
   }
 
-  function renderLessonsList() {
-    const list = $("lessons-list");
+  function renderLessonsGrid() {
+    const grid = $("lessons-grid");
     const empty = $("lessons-empty");
-    list.innerHTML = "";
+    grid.innerHTML = "";
 
     if (!state.lessons.length) {
-      list.classList.add("hidden");
+      grid.classList.add("hidden");
       empty.classList.remove("hidden");
       return;
     }
-    list.classList.remove("hidden");
+    grid.classList.remove("hidden");
     empty.classList.add("hidden");
 
     state.lessons.forEach((lesson) => {
-      const row = document.createElement("div");
-      row.className = "lesson-row";
+      const card = document.createElement("article");
+      card.className = "lesson-card";
+      card.addEventListener("click", () => openLesson(lesson.id));
 
-      const info = document.createElement("div");
-      info.className = "lesson-info";
-      info.addEventListener("click", () => openLesson(lesson.id));
+      // Top row: level + done badge + subtle teacher buttons
+      const top = document.createElement("div");
+      top.className = "card-top-row";
 
-      const title = document.createElement("span");
-      title.className = "lesson-title-link";
-      title.textContent = lesson.title;
-      info.appendChild(title);
+      const badges = document.createElement("div");
+      badges.className = "card-badges";
 
-      const parts = [lesson.level];
-      if (lesson.lecture_file) parts.push(`Bài giảng ${fileLabel(lesson.lecture_file)}`);
-      if (lesson.audio_file) parts.push(`Hướng dẫn ${fileLabel(lesson.audio_file)}`);
-      if (lesson.guide_file) parts.push(`Tài liệu ${fileLabel(lesson.guide_file)}`);
+      const levelEl = document.createElement("span");
+      levelEl.className = "level-badge";
+      levelEl.textContent = lesson.level;
+      badges.appendChild(levelEl);
 
-      const meta = document.createElement("div");
-      meta.className = "lesson-meta";
-      meta.textContent = parts.join(" · ");
       if (lesson.completed) {
-        const done = document.createElement("span");
-        done.className = "done-text";
-        done.textContent = " · Đã học ✓";
-        meta.appendChild(done);
+        const doneEl = document.createElement("span");
+        doneEl.className = "done-badge";
+        doneEl.textContent = "Đã học ✓";
+        badges.appendChild(doneEl);
       }
-      info.appendChild(meta);
-      row.appendChild(info);
-
-      const actions = document.createElement("div");
-      actions.className = "lesson-actions";
+      top.appendChild(badges);
 
       if (lesson.can_edit) {
+        const admin = document.createElement("div");
+        admin.className = "card-admin-actions";
+
         const editBtn = document.createElement("button");
         editBtn.type = "button";
-        editBtn.className = "btn btn-ghost btn-sm";
+        editBtn.className = "micro-btn";
         editBtn.textContent = "Sửa";
-        editBtn.addEventListener("click", () => openEditLesson(lesson.id));
-        actions.appendChild(editBtn);
+        editBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openEditLesson(lesson.id);
+        });
+        admin.appendChild(editBtn);
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
-        delBtn.className = "btn btn-danger-ghost btn-sm";
+        delBtn.className = "micro-btn danger";
         delBtn.textContent = "Xóa";
-        delBtn.addEventListener("click", () => confirmDeleteLesson(lesson));
-        actions.appendChild(delBtn);
+        delBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          confirmDeleteLesson(lesson);
+        });
+        admin.appendChild(delBtn);
+
+        top.appendChild(admin);
+      }
+      card.appendChild(top);
+
+      // Title & description
+      const titleEl = document.createElement("h3");
+      titleEl.className = "lesson-card-title";
+      titleEl.textContent = lesson.title;
+      card.appendChild(titleEl);
+
+      if (lesson.description) {
+        const descEl = document.createElement("p");
+        descEl.className = "lesson-card-desc";
+        descEl.textContent = lesson.description;
+        card.appendChild(descEl);
       }
 
-      const openBtn = document.createElement("button");
-      openBtn.type = "button";
-      openBtn.className = "btn btn-secondary btn-sm";
-      openBtn.textContent = "Vào học";
-      openBtn.addEventListener("click", () => openLesson(lesson.id));
-      actions.appendChild(openBtn);
+      // Footer: media tags + open cue
+      const foot = document.createElement("div");
+      foot.className = "lesson-card-foot";
 
-      row.appendChild(actions);
-      list.appendChild(row);
+      const tags = document.createElement("div");
+      tags.className = "media-tags";
+      if (lesson.lecture_file) {
+        const t = document.createElement("span");
+        t.className = "media-tag";
+        t.textContent = fileTagText(lesson.lecture_file);
+        tags.appendChild(t);
+      }
+      if (lesson.audio_file) {
+        const t = document.createElement("span");
+        t.className = "media-tag";
+        t.textContent = fileTagText(lesson.audio_file);
+        tags.appendChild(t);
+      }
+      if (lesson.guide_file || lesson.reading_notes) {
+        const t = document.createElement("span");
+        t.className = "media-tag";
+        t.textContent = "Hướng dẫn đọc";
+        tags.appendChild(t);
+      }
+      foot.appendChild(tags);
+
+      const cue = document.createElement("span");
+      cue.className = "open-cue";
+      cue.textContent = lesson.completed ? "Ôn lại →" : "Vào học →";
+      foot.appendChild(cue);
+
+      card.appendChild(foot);
+      grid.appendChild(card);
     });
   }
 
-  // --- Study Room ---
+  // --- YouTube-style Vertical Study Room ---
 
   async function openLesson(lessonId) {
     stopAllMedia();
@@ -298,77 +350,90 @@
   }
 
   function renderStudyRoom(lesson) {
-    $("study-title").textContent = lesson.title;
     $("study-edit-btn").classList.toggle("hidden", !lesson.can_edit);
     updateCompleteBtn(lesson.progress.completed);
 
-    const hasLecture = Boolean(lesson.lecture_file);
-    const hasTrainer = Boolean(lesson.audio_file);
-    const hasExtra = Boolean(lesson.guide_file || lesson.reading_notes);
-    const hasGuide = hasTrainer || hasExtra;
+    const isVideoLecture = Boolean(
+      lesson.lecture_file && getMediaType(lesson.lecture_file) === "video"
+    );
 
-    $("lecture-pane").classList.toggle("hidden", !hasLecture);
-    $("guide-pane").classList.toggle("hidden", !hasGuide);
-    $("study-grid").classList.toggle("single", !(hasLecture && hasGuide));
-
-    renderLecturePane(lesson.lecture_file);
-    renderMediaTrainer(lesson.audio_file, lesson.progress.last_position_sec || 0);
-    renderGuideExtra(lesson.guide_file, lesson.reading_notes);
-  }
-
-  function renderLecturePane(file) {
-    const vidWrap = $("lecture-video-wrap");
+    // Stage 1: Lecture video theater vs document header + doc card
+    const videoStage = $("lecture-video-stage");
     const vidEl = $("lecture-video");
+    const docHeader = $("doc-study-header");
+    const docPanel = $("lecture-doc-panel");
     const pdfWrap = $("lecture-pdf-wrap");
     const pdfFrame = $("lecture-pdf-frame");
     const textWrap = $("lecture-text-wrap");
-    const toggle = $("lecture-mode-toggle");
-    const dl = $("lecture-download-link");
+    const lecToggle = $("lecture-mode-toggle");
+    const lecDl = $("lecture-download-link");
 
     vidEl.pause();
     vidEl.removeAttribute("src");
     pdfFrame.src = "about:blank";
-    vidWrap.classList.add("hidden");
+    videoStage.classList.add("hidden");
+    docHeader.classList.add("hidden");
+    docPanel.classList.add("hidden");
     pdfWrap.classList.add("hidden");
     textWrap.classList.add("hidden");
-    toggle.classList.add("hidden");
-    dl.classList.add("hidden");
+    lecToggle.classList.add("hidden");
+    lecDl.classList.add("hidden");
 
-    if (!file) return;
-
-    dl.href = file.download_url;
-    dl.classList.remove("hidden");
-    const mt = getMediaType(file);
-
-    if (mt === "video") {
-      vidEl.src = file.view_url;
+    if (isVideoLecture) {
+      const vf = lesson.lecture_file;
+      vidEl.src = vf.view_url;
       vidEl.playbackRate = state.lectureVideoSpeed;
-      vidWrap.classList.remove("hidden");
-      return;
+      $("video-study-title").textContent = lesson.title;
+      $("video-study-level").textContent = lesson.level;
+      $("video-study-desc").textContent = lesson.description || "";
+      $("video-study-desc").classList.toggle("hidden", !lesson.description);
+      $("lecture-video-download").href = vf.download_url;
+      videoStage.classList.remove("hidden");
+    } else {
+      $("study-title").textContent = lesson.title;
+      $("study-level").textContent = lesson.level;
+      $("study-desc").textContent = lesson.description || "";
+      $("study-desc").classList.toggle("hidden", !lesson.description);
+      docHeader.classList.remove("hidden");
+
+      if (lesson.lecture_file) {
+        const lf = lesson.lecture_file;
+        const mt = getMediaType(lf);
+        docPanel.classList.remove("hidden");
+        lecDl.href = lf.download_url;
+        lecDl.classList.remove("hidden");
+        textWrap.innerHTML = lf.extracted_html || '<p class="doc-empty">Không có nội dung văn bản.</p>';
+
+        if (mt === "pdf") {
+          pdfFrame.src = lf.view_url;
+          pdfWrap.classList.remove("hidden");
+          lecToggle.classList.remove("hidden");
+          $("lecture-mode-pdf").classList.add("active");
+          $("lecture-mode-text").classList.remove("active");
+        } else {
+          textWrap.classList.remove("hidden");
+        }
+      }
     }
 
-    textWrap.innerHTML = file.extracted_html || '<p class="doc-empty">Không có nội dung văn bản.</p>';
-    if (mt === "pdf") {
-      pdfFrame.src = file.view_url;
-      pdfWrap.classList.remove("hidden");
-      toggle.classList.remove("hidden");
-      $("lecture-mode-pdf").classList.add("active");
-      $("lecture-mode-text").classList.remove("active");
-    } else {
-      textWrap.classList.remove("hidden");
-    }
+    // Stage 2: Reading Guide Media Trainer
+    renderMediaTrainer(lesson.audio_file, lesson.progress.last_position_sec || 0);
+
+    // Stage 3: Extra Reading Guide & Notes
+    renderGuideExtra(lesson.guide_file, lesson.reading_notes);
   }
 
   function renderMediaTrainer(file, resumeSec) {
     const card = $("media-card");
     const audioEl = $("audio-element");
     const videoEl = $("guide-video");
+    const videoFrame = $("guide-video-frame");
 
     audioEl.pause();
     videoEl.pause();
     audioEl.removeAttribute("src");
     videoEl.removeAttribute("src");
-    videoEl.classList.add("hidden");
+    videoFrame.classList.add("hidden");
 
     state.media.pointA = null;
     state.media.pointB = null;
@@ -388,7 +453,7 @@
     const el = isVideo ? videoEl : audioEl;
     state.activeMediaEl = el;
     if (isVideo) {
-      videoEl.classList.remove("hidden");
+      videoFrame.classList.remove("hidden");
     }
 
     el.src = file.view_url;
@@ -415,6 +480,7 @@
   function renderGuideExtra(file, notes) {
     const card = $("guide-extra-card");
     const notesEl = $("reading-notes-text");
+    const vidWrap = $("guide-extra-video-wrap");
     const vidEl = $("guide-extra-video");
     const audEl = $("guide-extra-audio");
     const pdfWrap = $("guide-pdf-wrap");
@@ -430,7 +496,7 @@
     pdfFrame.src = "about:blank";
 
     notesEl.classList.add("hidden");
-    vidEl.classList.add("hidden");
+    vidWrap.classList.add("hidden");
     audEl.classList.add("hidden");
     pdfWrap.classList.add("hidden");
     textWrap.classList.add("hidden");
@@ -454,7 +520,7 @@
       const mt = getMediaType(file);
       if (mt === "video") {
         vidEl.src = file.view_url;
-        vidEl.classList.remove("hidden");
+        vidWrap.classList.remove("hidden");
       } else if (mt === "audio") {
         audEl.src = file.view_url;
         audEl.classList.remove("hidden");
@@ -624,7 +690,7 @@
     $("lesson-submit-btn").textContent = lesson ? "Lưu thay đổi" : "Lưu bài học";
 
     $("lesson-title-input").value = lesson ? lesson.title : "";
-    $("lesson-level-input").value = lesson ? lesson.level : "A1-A2";
+    $("lesson-level-input").value = lesson ? lesson.level : "Lớp 1";
     $("lesson-topic-input").value = lesson ? lesson.topic : "Giao tiếp";
     $("lesson-desc-input").value = lesson ? lesson.description : "";
     $("lesson-notes-input").value = lesson ? lesson.reading_notes : "";
@@ -764,7 +830,17 @@
       clearTimeout(state.searchDebounce);
       state.searchDebounce = setTimeout(loadLessons, 250);
     });
-    $("level-filter").addEventListener("change", loadLessons);
+
+    // Level segmented pills
+    document.querySelectorAll("#level-pills .seg-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.selectedLevel = btn.dataset.level;
+        document.querySelectorAll("#level-pills .seg-item").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        loadLessons();
+      });
+    });
 
     $("back-to-library-btn").addEventListener("click", showLibraryView);
     $("study-edit-btn").addEventListener("click", () => {
@@ -958,6 +1034,15 @@
     try {
       const cfg = await apiFetch("/api/config");
       state.teacherInviteRequired = Boolean(cfg.teacher_invite_required);
+      state.storageMode = cfg.storage_mode || "local";
+      const hintEl = $("storage-hint");
+      if (hintEl) {
+        hintEl.textContent =
+          state.storageMode === "r2"
+            ? "Kho lưu trữ: Cloudflare R2 (hỗ trợ file đến 500 MB)"
+            : "Kho lưu trữ: Ổ đĩa máy chủ (hỗ trợ file đến 500 MB)";
+        hintEl.classList.remove("hidden");
+      }
       syncInviteCodeField();
     } catch (_) {}
     try {

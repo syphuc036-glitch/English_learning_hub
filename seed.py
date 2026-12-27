@@ -346,7 +346,7 @@ def seed_demo_data() -> None:
                 "Luyện từ vựng thói quen hằng ngày, cấu trúc thì Hiện tại đơn và hội thoại buổi sáng. "
                 "(Lưu ý: file âm thanh đính kèm là âm nhịp mẫu 12 giây — giáo viên có thể tải MP3/WAV thu âm thật để thay thế.)",
                 "Giao tiếp",
-                "A1-A2",
+                "Lớp 1",
                 "Đọc chậm từng câu trong hội thoại giữa Anna và Ben.\n"
                 "Chú ý nhấn trọng âm vào các từ chỉ tần suất: usually, always, sometimes.\n"
                 "Luyện lặp lại cặp câu hỏi - trả lời với tốc độ 0.75x trước khi tăng lên 1x.",
@@ -400,7 +400,7 @@ def seed_demo_data() -> None:
                 "Thực hành cách gọi đồ uống lịch sự, tùy chỉnh món và thanh toán tại quán cà phê bằng file bài giảng Word (.docx). "
                 "(Âm thanh mẫu 10 giây giúp thử tính năng tốc độ và lặp đoạn A-B.)",
                 "Giao tiếp",
-                "B1-B2",
+                "Lớp 3",
                 "1. IPA trọng tâm:\n"
                 "- croissant /ˈkwɑː.sɑːnt/ (Anh-Mỹ) hoặc /ˈkrwæs.ɒ̃/\n"
                 "- oat milk /əʊt mɪlk/\n"

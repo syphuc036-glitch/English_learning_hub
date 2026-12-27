@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import tempfile
 import urllib.parse
 import uuid
 from pathlib import Path
@@ -12,11 +13,11 @@ from typing import Any
 
 from aiohttp import web
 
-from backend import auth, db, parsers, seed
+from backend import auth, db, parsers, seed, storage
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
-MAX_UPLOAD_BYTES = 250 * 1024 * 1024  # 250 MB
+MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -73,6 +74,13 @@ def _safe_unlink(path: Path) -> None:
         pass
 
 
+async def _cleanup_uploaded_infos(infos: list[dict[str, Any]]) -> None:
+    for info in infos:
+        await storage.delete_file(
+            info["storage_backend"], info["kind"], info["stored_name"]
+        )
+
+
 async def _read_json_body(request: web.Request) -> dict[str, Any]:
     try:
         payload = await request.json()
@@ -104,41 +112,47 @@ async def _save_uploaded_part(
         )
 
     stored_name = f"{uuid.uuid4().hex}{ext}"
-    dest_path = db.get_file_path(kind, stored_name)
+    mime_type = parsers.get_mime_type(ext, kind)
     total_bytes = 0
 
+    tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
+    temp_path = Path(tmp_file.name)
+    tmp_file.close()
+
     try:
-        with dest_path.open("wb") as out_f:
+        with temp_path.open("wb") as out_f:
             while True:
                 chunk = await field.read_chunk(65536)
                 if not chunk:
                     break
                 total_bytes += len(chunk)
                 if total_bytes > MAX_UPLOAD_BYTES:
-                    raise ValueError("Dung lượng file vượt quá giới hạn 250 MB.")
+                    raise ValueError("Dung lượng file vượt quá giới hạn 500 MB.")
                 out_f.write(chunk)
-    except Exception:
-        _safe_unlink(dest_path)
-        raise
 
-    if total_bytes == 0:
-        _safe_unlink(dest_path)
-        raise ValueError(f"File '{original_name}' đang trống (0 byte).")
+        if total_bytes == 0:
+            raise ValueError(f"File '{original_name}' đang trống (0 byte).")
 
-    extracted_text = ""
-    extracted_html = ""
-    if ext in parsers.DOC_EXTS:
-        extracted_text, extracted_html = parsers.extract_document_content(dest_path, ext)
+        extracted_text = ""
+        extracted_html = ""
+        if ext in parsers.DOC_EXTS:
+            extracted_text, extracted_html = parsers.extract_document_content(temp_path, ext)
+
+        storage_backend = await storage.upload_file(
+            temp_path, kind, stored_name, mime_type
+        )
+    finally:
+        _safe_unlink(temp_path)
 
     return {
         "kind": kind,
         "original_name": original_name,
         "stored_name": stored_name,
-        "mime_type": parsers.get_mime_type(ext, kind),
+        "mime_type": mime_type,
         "size_bytes": total_bytes,
+        "storage_backend": storage_backend,
         "extracted_text": extracted_text,
         "extracted_html": extracted_html,
-        "dest_path": dest_path,
     }
 
 
@@ -146,8 +160,9 @@ def _insert_file(conn: sqlite3.Connection, info: dict[str, Any]) -> int:
     cur = conn.execute(
         """
         INSERT INTO files
-            (kind, original_name, stored_name, mime_type, size_bytes, extracted_text, extracted_html, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (kind, original_name, stored_name, mime_type, size_bytes, storage_backend,
+             extracted_text, extracted_html, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             info["kind"],
@@ -155,6 +170,7 @@ def _insert_file(conn: sqlite3.Connection, info: dict[str, Any]) -> int:
             info["stored_name"],
             info["mime_type"],
             info["size_bytes"],
+            info.get("storage_backend", "local"),
             info["extracted_text"],
             info["extracted_html"],
             auth.iso_utc(),
@@ -163,16 +179,18 @@ def _insert_file(conn: sqlite3.Connection, info: dict[str, Any]) -> int:
     return int(cur.lastrowid)
 
 
-def _delete_file_record(conn: sqlite3.Connection, file_id: int | None) -> Path | None:
+def _delete_file_record(
+    conn: sqlite3.Connection, file_id: int | None
+) -> tuple[str, str, str] | None:
     if not file_id:
         return None
     row = conn.execute(
-        "SELECT kind, stored_name FROM files WHERE id = ?", (file_id,)
+        "SELECT storage_backend, kind, stored_name FROM files WHERE id = ?", (file_id,)
     ).fetchone()
     if not row:
         return None
     conn.execute("DELETE FROM files WHERE id = ?", (file_id,))
-    return db.get_file_path(row["kind"], row["stored_name"])
+    return (row["storage_backend"], row["kind"], row["stored_name"])
 
 
 # --- Handlers ---
@@ -183,12 +201,17 @@ async def handle_index(request: web.Request) -> web.FileResponse:
 
 
 async def handle_health(request: web.Request) -> web.Response:
-    return json_response({"status": "ok"})
+    return json_response({"status": "ok", "storage": storage.storage_mode()})
 
 
 async def handle_config(request: web.Request) -> web.Response:
     invite_required = bool(os.environ.get("TEACHER_INVITE_CODE", "").strip())
-    return json_response({"teacher_invite_required": invite_required})
+    return json_response(
+        {
+            "teacher_invite_required": invite_required,
+            "storage_mode": storage.storage_mode(),
+        }
+    )
 
 
 async def handle_register(request: web.Request) -> web.Response:
@@ -430,7 +453,6 @@ async def _parse_lesson_form(
 ) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
     fields: dict[str, str] = {}
     uploaded: dict[str, dict[str, Any]] = {}
-    saved_paths: list[Path] = []
 
     try:
         if request.content_type.startswith("multipart/"):
@@ -455,9 +477,12 @@ async def _parse_lesson_form(
                                 part, "guide", parsers.GUIDE_EXTS
                             )
                         if name in uploaded:
-                            _safe_unlink(uploaded[name]["dest_path"])
+                            await storage.delete_file(
+                                uploaded[name]["storage_backend"],
+                                uploaded[name]["kind"],
+                                uploaded[name]["stored_name"],
+                            )
                         uploaded[name] = info
-                        saved_paths.append(info["dest_path"])
                 else:
                     fields[name] = (await part.text()).strip()
         else:
@@ -465,8 +490,7 @@ async def _parse_lesson_form(
             for key, value in raw.items():
                 fields[key] = str(value).strip() if value is not None else ""
     except Exception:
-        for path in saved_paths:
-            _safe_unlink(path)
+        await _cleanup_uploaded_infos(list(uploaded.values()))
         raise
 
     return fields, uploaded
@@ -478,17 +502,17 @@ async def handle_create_lesson(request: web.Request) -> web.Response:
         fields, uploaded = await _parse_lesson_form(request)
     except ValueError as exc:
         return json_response({"error": str(exc)}, 400)
+    except RuntimeError as exc:
+        return json_response({"error": str(exc)}, 502)
 
-    cleanup_paths = [info["dest_path"] for info in uploaded.values()]
     title = fields.get("title", "").strip()
     description = fields.get("description", "").strip()
     topic = fields.get("topic", "Giao tiếp").strip() or "Giao tiếp"
-    level = fields.get("level", "A1-A2").strip() or "A1-A2"
+    level = fields.get("level", "Lớp 1").strip() or "Lớp 1"
     reading_notes = fields.get("reading_notes", "").strip()
 
     if not title:
-        for p in cleanup_paths:
-            _safe_unlink(p)
+        await _cleanup_uploaded_infos(list(uploaded.values()))
         return json_response({"error": "Vui lòng nhập tiêu đề bài giảng."}, 400)
 
     if not uploaded and not reading_notes:
@@ -543,8 +567,7 @@ async def handle_create_lesson(request: web.Request) -> web.Response:
         conn.commit()
     except Exception:
         conn.rollback()
-        for p in cleanup_paths:
-            _safe_unlink(p)
+        await _cleanup_uploaded_infos(list(uploaded.values()))
         raise
     finally:
         conn.close()
@@ -576,20 +599,20 @@ async def handle_update_lesson(request: web.Request) -> web.Response:
         fields, uploaded = await _parse_lesson_form(request)
     except ValueError as exc:
         return json_response({"error": str(exc)}, 400)
+    except RuntimeError as exc:
+        return json_response({"error": str(exc)}, 502)
 
-    new_paths = [info["dest_path"] for info in uploaded.values()]
     title = fields.get("title", existing["title"]).strip()
     if not title:
-        for p in new_paths:
-            _safe_unlink(p)
+        await _cleanup_uploaded_infos(list(uploaded.values()))
         return json_response({"error": "Tiêu đề bài giảng không được để trống."}, 400)
 
     description = fields.get("description", existing["description"]).strip()
     topic = fields.get("topic", existing["topic"]).strip() or "Giao tiếp"
-    level = fields.get("level", existing["level"]).strip() or "A1-A2"
+    level = fields.get("level", existing["level"]).strip() or "Lớp 1"
     reading_notes = fields.get("reading_notes", existing["reading_notes"]).strip()
 
-    old_files_to_unlink: list[Path] = []
+    old_files_to_delete: list[tuple[str, str, str]] = []
     conn = db.get_db()
     try:
         slot_ids = {
@@ -608,16 +631,16 @@ async def handle_update_lesson(request: web.Request) -> web.Response:
                 old_id = slot_ids[col_name]
                 slot_ids[col_name] = _insert_file(conn, uploaded[upload_key])
                 if old_id:
-                    old_path = _delete_file_record(conn, old_id)
-                    if old_path:
-                        old_files_to_unlink.append(old_path)
+                    old_ref = _delete_file_record(conn, old_id)
+                    if old_ref:
+                        old_files_to_delete.append(old_ref)
             elif fields.get(remove_key, "").lower() in {"1", "true", "yes"}:
                 old_id = slot_ids[col_name]
                 slot_ids[col_name] = None
                 if old_id:
-                    old_path = _delete_file_record(conn, old_id)
-                    if old_path:
-                        old_files_to_unlink.append(old_path)
+                    old_ref = _delete_file_record(conn, old_id)
+                    if old_ref:
+                        old_files_to_delete.append(old_ref)
 
         conn.execute(
             """
@@ -642,14 +665,13 @@ async def handle_update_lesson(request: web.Request) -> web.Response:
         conn.commit()
     except Exception:
         conn.rollback()
-        for p in new_paths:
-            _safe_unlink(p)
+        await _cleanup_uploaded_infos(list(uploaded.values()))
         raise
     finally:
         conn.close()
 
-    for old_path in old_files_to_unlink:
-        _safe_unlink(old_path)
+    for backend, kind, stored_name in old_files_to_delete:
+        await storage.delete_file(backend, kind, stored_name)
 
     return json_response({"id": lesson_id, "message": "Đã cập nhật bài giảng."})
 
@@ -661,7 +683,7 @@ async def handle_delete_lesson(request: web.Request) -> web.Response:
     except ValueError:
         return json_response({"error": "ID bài học không hợp lệ."}, 400)
 
-    files_to_unlink: list[Path] = []
+    files_to_delete: list[tuple[str, str, str]] = []
     conn = db.get_db()
     try:
         row = conn.execute(
@@ -675,15 +697,15 @@ async def handle_delete_lesson(request: web.Request) -> web.Response:
 
         conn.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,))
         for col in ("lecture_file_id", "audio_file_id", "guide_file_id"):
-            old_path = _delete_file_record(conn, row[col])
-            if old_path:
-                files_to_unlink.append(old_path)
+            old_ref = _delete_file_record(conn, row[col])
+            if old_ref:
+                files_to_delete.append(old_ref)
         conn.commit()
     finally:
         conn.close()
 
-    for path in files_to_unlink:
-        _safe_unlink(path)
+    for backend, kind, stored_name in files_to_delete:
+        await storage.delete_file(backend, kind, stored_name)
 
     return json_response({"ok": True, "message": "Đã xóa bài giảng."})
 
@@ -698,7 +720,7 @@ async def _serve_file(request: web.Request, disposition: str) -> web.StreamRespo
     conn = db.get_db()
     try:
         row = conn.execute(
-            "SELECT kind, original_name, stored_name, mime_type FROM files WHERE id = ?",
+            "SELECT kind, original_name, stored_name, mime_type, storage_backend FROM files WHERE id = ?",
             (file_id,),
         ).fetchone()
     finally:
@@ -707,13 +729,30 @@ async def _serve_file(request: web.Request, disposition: str) -> web.StreamRespo
     if not row:
         return json_response({"error": "Không tìm thấy file."}, 404)
 
+    cd = make_content_disposition(disposition, row["original_name"])
+    if row["storage_backend"] == "r2":
+        if not storage.is_r2_enabled():
+            return json_response(
+                {"error": "Kho lưu trữ Cloudflare R2 chưa được cấu hình."}, 503
+            )
+        url = storage.generate_presigned_get_url(
+            row["kind"],
+            row["stored_name"],
+            cd,
+            row["mime_type"],
+        )
+        return web.HTTPFound(
+            location=url,
+            headers={"Cache-Control": "private, max-age=300"},
+        )
+
     file_path = db.get_file_path(row["kind"], row["stored_name"])
     if not file_path.exists():
         return json_response({"error": "File vật lý không tồn tại trên máy chủ."}, 404)
 
     headers = {
         "Content-Type": row["mime_type"],
-        "Content-Disposition": make_content_disposition(disposition, row["original_name"]),
+        "Content-Disposition": cd,
         "X-Content-Type-Options": "nosniff",
     }
     if disposition == "inline":

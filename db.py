@@ -72,6 +72,7 @@ def init_db() -> None:
                 stored_name TEXT NOT NULL,
                 mime_type TEXT NOT NULL,
                 size_bytes INTEGER NOT NULL,
+                storage_backend TEXT NOT NULL DEFAULT 'local',
                 extracted_text TEXT NOT NULL DEFAULT '',
                 extracted_html TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
@@ -83,7 +84,7 @@ def init_db() -> None:
                 title TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
                 topic TEXT NOT NULL DEFAULT 'Giao tiếp',
-                level TEXT NOT NULL DEFAULT 'A1-A2',
+                level TEXT NOT NULL DEFAULT 'Lớp 1',
                 reading_notes TEXT NOT NULL DEFAULT '',
                 lecture_file_id INTEGER,
                 audio_file_id INTEGER,
@@ -113,6 +114,19 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_progress_lesson ON student_progress(lesson_id);
             """
         )
+        # Idempotent migration for existing databases created before R2 support
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(files)").fetchall()
+        }
+        if "storage_backend" not in cols:
+            conn.execute(
+                "ALTER TABLE files ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'local'"
+            )
+        # Migrate legacy CEFR levels to Lớp 1 - Lớp 5
+        conn.execute("UPDATE lessons SET level = 'Lớp 1' WHERE level = 'A1-A2'")
+        conn.execute("UPDATE lessons SET level = 'Lớp 3' WHERE level = 'B1-B2'")
+        conn.execute("UPDATE lessons SET level = 'Lớp 5' WHERE level = 'C1'")
         conn.commit()
     finally:
         conn.close()
